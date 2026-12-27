@@ -82,9 +82,10 @@ jobs:
           ARGS=(O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-)
           mkdir -p out
           cp ../merlin-a13.config out/.config
-          scripts/config --file out/.config -e KSU -d KSU_KPROBES_HOOK -e KSU_MANUAL_HOOK
+          scripts/config --file out/.config -e KSU -d KSU_KPROBES_HOOK -e KSU_MANUAL_HOOK -d COMPAT_VDSO
           make "${ARGS[@]}" olddefconfig
           grep -q '^CONFIG_KSU=y' out/.config
+          if grep -q '^CONFIG_COMPAT_VDSO=y' out/.config; then echo 'COMPAT_VDSO masih aktif'; exit 1; fi
           grep -E '^CONFIG_KSU_[A-Z_]*HOOK=' out/.config
           grep -q '^CONFIG_KSU_MANUAL_HOOK=y' out/.config
           make -j"$(nproc)" "${ARGS[@]}" 2>&1 | tee ../build.log
