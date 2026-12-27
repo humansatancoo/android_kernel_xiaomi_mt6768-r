@@ -21,6 +21,9 @@ jobs:
       BRANCH: ${{ inputs.kernel_branch }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: merlin-a13.config
+          sparse-checkout-cone-mode: false
 
       - name: Dependensi
         run: |
@@ -31,14 +34,14 @@ jobs:
       - name: Source dan toolchain
         run: |
           test -f merlin-a13.config
-          git clone --recursive ${BRANCH:+-b "$BRANCH"} "$REPO" kernel
-          head -5 kernel/Makefile
-          grep -qx 'PATCHLEVEL = 14' kernel/Makefile
+          git clone --recursive ${BRANCH:+-b "$BRANCH"} "$REPO" ksrc
+          head -5 ksrc/Makefile
+          grep -qx 'PATCHLEVEL = 14' ksrc/Makefile
           mkdir clang
           curl -fL https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/30072026/neutron-clang-30072026.tar.zst | tar -I zstd -x -C clang
 
       - name: KernelSU-Next UAPI 6 terbaru
-        working-directory: kernel
+        working-directory: ksrc
         run: |
           git clone -b legacy https://github.com/KernelSU-Next/KernelSU-Next ../ksun-cari
           REF=""
@@ -54,7 +57,7 @@ jobs:
 
       - name: Arus charger 3A
         if: ${{ inputs.arus_3a }}
-        working-directory: kernel
+        working-directory: ksrc
         run: |
           P='^([[:space:]]*ac_charger_current[[:space:]]*=[[:space:]]*<)2050000>'
           FILES=$(grep -rlE "$P" arch/arm64/boot/dts)
@@ -63,7 +66,7 @@ jobs:
           git diff > ../charger.patch
 
       - name: Build
-        working-directory: kernel
+        working-directory: ksrc
         run: |
           set -o pipefail
           export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
@@ -78,10 +81,10 @@ jobs:
       - name: Kode charger dan paket
         run: |
           grep -rniE "max_charger_voltage|ac_charger_(input_)?current|hvdcp|enable_hv" \
-            kernel/drivers/power kernel/drivers/misc/mediatek kernel/arch/arm64/boot/dts > charger.txt || true
-          test -s kernel/out/arch/arm64/boot/Image.gz-dtb
+            ksrc/drivers/power ksrc/drivers/misc/mediatek ksrc/arch/arm64/boot/dts > charger.txt || true
+          test -s ksrc/out/arch/arm64/boot/Image.gz-dtb
           git clone --depth=1 -b shockwave https://github.com/MrShockWAVEog/AnyKernel3 ak3
-          cp kernel/out/arch/arm64/boot/Image.gz-dtb ak3/
+          cp ksrc/out/arch/arm64/boot/Image.gz-dtb ak3/
           (cd ak3 && zip -r9 ../merlin-ksun-uapi6.zip . -x '.git*')
           sha256sum merlin-ksun-uapi6.zip | tee sha256.txt
 
