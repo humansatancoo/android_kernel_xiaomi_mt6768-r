@@ -55,6 +55,15 @@ jobs:
           bash ../ksu.sh "$REF"
           grep -E 'KERNEL_SU_UAPI_VERSION([[:space:]]*=)?[[:space:]]+6([^0-9]|$)' KernelSU-Next/uapi/supercall.h
 
+      - name: Pasang hook manual
+        working-directory: ksrc
+        run: |
+          curl -fLSs https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/mainline/Patches/syscall_hook_patches.sh -o ../hooks.sh
+          bash ../hooks.sh
+          git diff --stat -- fs kernel drivers/input security
+          git diff -- fs kernel drivers/input security > ../hooks.patch
+          grep -q ksu_handle ../hooks.patch
+
       - name: Arus charger 3A
         if: ${{ inputs.arus_3a }}
         working-directory: ksrc
@@ -73,9 +82,11 @@ jobs:
           ARGS=(O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-)
           mkdir -p out
           cp ../merlin-a13.config out/.config
-          scripts/config --file out/.config -e KSU
+          scripts/config --file out/.config -e KSU -d KSU_KPROBES_HOOK -e KSU_MANUAL_HOOK
           make "${ARGS[@]}" olddefconfig
           grep -q '^CONFIG_KSU=y' out/.config
+          grep -E '^CONFIG_KSU_[A-Z_]*HOOK=' out/.config
+          grep -q '^CONFIG_KSU_MANUAL_HOOK=y' out/.config
           make -j"$(nproc)" "${ARGS[@]}" 2>&1 | tee ../build.log
 
       - name: Kode charger dan paket
@@ -98,3 +109,4 @@ jobs:
             build.log
             charger.txt
             charger.patch
+            hooks.patch
