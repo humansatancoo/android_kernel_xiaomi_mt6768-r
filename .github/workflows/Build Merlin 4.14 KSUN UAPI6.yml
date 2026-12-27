@@ -1,0 +1,97 @@
+name: Build Merlin 4.14 KSUN UAPI6
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_repo:
+        description: "Repo kernel (fork Anda)"
+        default: "https://github.com/MrShockWAVEog/android_kernel_xiaomi_mt6768-r"
+      kernel_branch:
+        description: "Branch (kosong = branch default)"
+        default: ""
+      arus_3a:
+        description: "Naikkan ac_charger_current 2,05A ke 3A (eksperimen)"
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      REPO: ${{ inputs.kernel_repo }}
+      BRANCH: ${{ inputs.kernel_branch }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependensi
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev zstd cpio zip \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Source dan toolchain
+        run: |
+          test -f merlin-a13.config
+          git clone --recursive ${BRANCH:+-b "$BRANCH"} "$REPO" kernel
+          head -5 kernel/Makefile
+          grep -qx 'PATCHLEVEL = 14' kernel/Makefile
+          mkdir clang
+          curl -fL https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/30072026/neutron-clang-30072026.tar.zst | tar -I zstd -x -C clang
+
+      - name: KernelSU-Next UAPI 6 terbaru
+        working-directory: kernel
+        run: |
+          git clone -b legacy https://github.com/KernelSU-Next/KernelSU-Next ../ksun-cari
+          REF=""
+          for c in $(git -C ../ksun-cari rev-list HEAD); do
+            if git -C ../ksun-cari show "$c:uapi/supercall.h" 2>/dev/null | grep -qE 'KERNEL_SU_UAPI_VERSION = 6;'; then REF=$c; break; fi
+          done
+          test -n "$REF"
+          echo "Commit UAPI 6: $REF"
+          rm -rf drivers/kernelsu KernelSU KernelSU-Next
+          curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh -o ../ksu.sh
+          bash ../ksu.sh "$REF"
+          grep -E 'KERNEL_SU_UAPI_VERSION = 6;' KernelSU-Next/uapi/supercall.h
+
+      - name: Arus charger 3A
+        if: ${{ inputs.arus_3a }}
+        working-directory: kernel
+        run: |
+          P='^([[:space:]]*ac_charger_current[[:space:]]*=[[:space:]]*<)2050000>'
+          FILES=$(grep -rlE "$P" arch/arm64/boot/dts)
+          sed -i -E "s/$P/\13000000>/" $FILES
+          git diff --stat
+          git diff > ../charger.patch
+
+      - name: Build
+        working-directory: kernel
+        run: |
+          set -o pipefail
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          ARGS=(O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-)
+          mkdir -p out
+          cp ../merlin-a13.config out/.config
+          scripts/config --file out/.config -e KSU
+          make "${ARGS[@]}" olddefconfig
+          grep -q '^CONFIG_KSU=y' out/.config
+          make -j"$(nproc)" "${ARGS[@]}" 2>&1 | tee ../build.log
+
+      - name: Kode charger dan paket
+        run: |
+          grep -rniE "max_charger_voltage|ac_charger_(input_)?current|hvdcp|enable_hv" \
+            kernel/drivers/power kernel/drivers/misc/mediatek kernel/arch/arm64/boot/dts > charger.txt || true
+          test -s kernel/out/arch/arm64/boot/Image.gz-dtb
+          git clone --depth=1 -b shockwave https://github.com/MrShockWAVEog/AnyKernel3 ak3
+          cp kernel/out/arch/arm64/boot/Image.gz-dtb ak3/
+          (cd ak3 && zip -r9 ../merlin-ksun-uapi6.zip . -x '.git*')
+          sha256sum merlin-ksun-uapi6.zip | tee sha256.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: merlin-414
+          path: |
+            merlin-ksun-uapi6.zip
+            sha256.txt
+            build.log
+            charger.txt
+            charger.patch
