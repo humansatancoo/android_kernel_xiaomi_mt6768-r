@@ -1,4 +1,4 @@
-name: Build Merlin 4.14 KSUN
+name: Build Merlin 4.14 KSUN UAPI 5-6-7
 on:
   workflow_dispatch:
     inputs:
@@ -8,11 +8,6 @@ on:
       kernel_branch:
         description: "Branch (kosong = branch default)"
         default: ""
-      uapi:
-        description: "UAPI KernelSU-Next"
-        type: choice
-        options: ["6", "7"]
-        default: "6"
       arus_3a:
         description: "Naikkan ac_charger_current 2,05A ke 3A (eksperimen)"
         type: boolean
@@ -21,10 +16,14 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        uapi: ["5", "6", "7"]
     env:
       REPO: ${{ inputs.kernel_repo }}
       BRANCH: ${{ inputs.kernel_branch }}
-      UAPI: ${{ inputs.uapi }}
+      UAPI: ${{ matrix.uapi }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +54,8 @@ jobs:
             if git -C ../ksun-cari show "$c:uapi/supercall.h" 2>/dev/null | grep -qE "KERNEL_SU_UAPI_VERSION([[:space:]]*=)?[[:space:]]+${UAPI}([^0-9]|$)"; then REF=$c; break; fi
           done
           test -n "$REF"
+          # commit UAPI 5 terbaru gagal compile (ksu_policydb_fixup_len), pakai commit sebelumnya
+          if [ "$UAPI" = 5 ]; then REF=3c8a76e7d66a5d702b64056c73f1742401d398e7; fi
           echo "Commit UAPI $UAPI: $REF"
           rm -rf drivers/kernelsu KernelSU KernelSU-Next
           curl -fLSs https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh -o ../ksu.sh
@@ -93,12 +94,12 @@ jobs:
           git diff --stat
           git diff > ../charger.patch
 
-      - name: Batas suhu arus input hanya aktif mulai 40 C
+      - name: Batas suhu arus input hanya aktif mulai 43 C
         working-directory: ksrc
         run: |
           F=drivers/power/supply/mediatek/charger/mtk_switch_charging.c
-          sed -i 's/if (pdata->thermal_input_current_limit != -1) {/if (pdata->thermal_input_current_limit != -1 \&\& info->battery_temp >= 40) {/' $F
-          test "$(grep -c 'info->battery_temp >= 40' $F)" = 1
+          sed -i 's/if (pdata->thermal_input_current_limit != -1) {/if (pdata->thermal_input_current_limit != -1 \&\& info->battery_temp >= 43) {/' $F
+          test "$(grep -c 'info->battery_temp >= 43' $F)" = 1
 
       - name: Build
         working-directory: ksrc
@@ -125,15 +126,15 @@ jobs:
           test -s ksrc/out/arch/arm64/boot/Image.gz-dtb
           git clone --depth=1 -b shockwave https://github.com/MrShockWAVEog/AnyKernel3 ak3
           cp ksrc/out/arch/arm64/boot/Image.gz-dtb ak3/
-          (cd ak3 && zip -r9 ../merlin-ksun.zip . -x '.git*')
-          sha256sum merlin-ksun.zip | tee sha256.txt
+          (cd ak3 && zip -r9 ../merlin-ksun-uapi${{ matrix.uapi }}.zip . -x '.git*')
+          sha256sum merlin-ksun-uapi${{ matrix.uapi }}.zip | tee sha256.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: merlin-414
+          name: merlin-414-uapi${{ matrix.uapi }}
           path: |
-            merlin-ksun.zip
+            merlin-ksun-uapi${{ matrix.uapi }}.zip
             sha256.txt
             build.log
             charger.txt
